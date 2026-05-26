@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Post-process · LowData ML</title>
+<link rel="stylesheet" href="/shared.css">
+<style>
+/* Loading / Processing Overlay */
+#processingOverlay {
+  position: fixed; inset: 0; background: rgba(2,4,8,.95); z-index: 1000;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 1.5rem; opacity: 0; pointer-events: none; transition: opacity .3s ease;
+}
+#processingOverlay.show { opacity: 1; pointer-events: auto; }
+.proc-text { font-family: var(--font-display); font-size: 1rem; font-weight: 700; color: var(--cyan); letter-spacing: .15em; }
+.proc-sub { font-family: var(--font-mono); font-size: .72rem; color: var(--text2); }
+
+.log-console {
+  background: rgba(0,0,0,.6); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 1rem; font-family: var(--font-mono); font-size: .72rem; color: var(--text2);
+  max-height: 200px; overflow-y: auto; line-height: 1.6; margin-top: 1rem;
+}
+.log-line { margin-bottom: .25rem; border-left: 2px solid var(--border); padding-left: .5rem; }
+.log-line.error { color: var(--red); border-color: var(--red); }
+.log-line.warn { color: var(--orange); border-color: var(--orange); }
+.log-line.info { color: var(--cyan); border-color: var(--cyan); }
+
+.page { padding-top: calc(56px + 1.5rem)!important; }
+
+/* Pipeline steps styles */
+.pipeline { display:flex; flex-direction:column; gap:.5rem; margin-top:.5rem; }
+.pipe-step {
+  display:flex; align-items:center; gap:1rem; padding:.8rem 1rem;
+  background:rgba(0,0,0,.3); border:1px solid var(--border); border-radius:var(--radius);
+  font-family:var(--font-mono); font-size:.8rem; color:var(--text2);
+  transition:all .25s; position:relative; overflow:hidden;
+}
+.pipe-step:hover { border-color:var(--border2); background:rgba(0,245,255,.02); }
+.pipe-step::before { content:''; position:absolute;left:0;top:0;bottom:0;width:2px; background:var(--cyan); transform:scaleY(0); transition:transform .3s; }
+.pipe-step:hover::before { transform:scaleY(1); }
+.pipe-step-num { width:24px;height:24px;border-radius:50%;background:rgba(0,245,255,.1);border:1px solid rgba(0,245,255,.3); display:flex;align-items:center;justify-content:center; font-size:.68rem;color:var(--cyan);flex-shrink:0; }
+.pipe-step-icon { width:28px;height:28px;flex-shrink:0;color:var(--cyan);opacity:.7; }
+</style>
+</head>
+<body>
+<script src="/shared-bg.js"></script>
+
+<!-- Processing animation overlay -->
+<div id="processingOverlay">
+  <div class="spin" style="display:inline-block;width:36px;height:36px;border:3px solid rgba(0,245,255,.2);border-top-color:var(--cyan);border-radius:50%;animation:spin .8s linear infinite;margin-bottom:1rem;"></div>
+  <div class="proc-text" id="procText">SCANNING IMAGES</div>
+  <div class="proc-sub" id="procSub">Checking file integrity, please wait...</div>
+</div>
+
+<div class="topbar">
+  <a class="topbar-logo" href="/dashboard">⚡ Low<span>Data</span> ML</a>
+
+  <div class="topbar-nav">
+    <a class="tnav" href="/" style="color:var(--green);border-bottom-color:transparent;">🏠 Home</a>
+    <a class="tnav " href="/datasets.html">📦 Datasets</a>
+    <a class="tnav " href="/data_analysis.html">📊 Analysis</a>
+    <a class="tnav " href="/preprocessing.html">⚙️ Preprocess</a>
+    <a class="tnav " href="/augmentation.html">🔄 Augment</a>
+    <a class="tnav active" href="/post_processing.html">🔍 Post-process</a>
+    <a class="tnav " href="/model_building.html">🏗️ Build Model</a>
+    <a class="tnav " href="/training.html">🚀 Training</a>
+    <a class="tnav " href="/evaluation.html">📈 Evaluate</a>
+    <a class="tnav " href="/prediction.html">🔮 Predict</a>
+    <a class="tnav " href="/models.html">🤖 My Models</a>
+    <a class="tnav " href="/history.html">📜 History</a>
+  </div>
+
+  <!-- Mobile Nav Drawer -->
+  <div class="mob-nav-drawer" id="__mobDrawer">
+    <a class="mob-home-link" href="/">🏠 Home</a>
+    <div class="mob-nav-sep"></div>
+    <a href="/datasets.html">📦 Datasets</a>
+    <a href="/data_analysis.html">📊 Analysis</a>
+    <a href="/preprocessing.html">⚙️ Preprocess</a>
+    <a href="/augmentation.html">🔄 Augment</a>
+    <a href="/post_processing.html" class="active">🔍 Post-process</a>
+    <a href="/model_building.html">🏗️ Build Model</a>
+    <a href="/training.html">🚀 Training</a>
+    <a href="/evaluation.html">📈 Evaluate</a>
+    <a href="/prediction.html">🔮 Predict</a>
+    <a href="/models.html">🤖 My Models</a>
+    <a href="/history.html">📜 History</a>
+    <div class="mob-nav-sep"></div>
+    <a href="#" onclick="__doLogout && __doLogout();" style="color:var(--red);">🚪 Logout</a>
+  </div>
+
+  <div class="topbar-user">
+    <span class="ubadge" id="__ubadge">...</span>
+    <button class="ulogout" onclick="__doLogout()">LOGOUT</button>
+  </div>
+</div>
+
+<div class="page">
+  <div class="parallax-hero animate-in">
+    <div class="hero-sweep"></div>
+    <div class="hero-content">
+      <div class="page-eyebrow">Step 04</div>
+      <h1 class="page-title">Post-Augmentation Validation</h1>
+      <p class="page-sub">Run a deep validation scan on the augmented image files. This identifies and deletes truncated or corrupted images, ensuring training runs smoothly without crashes.</p>
+    </div>
+  </div>
+
+  <div class="grid2 animate-in delay-1" style="align-items:start;margin-bottom:1.25rem;">
+    <div class="card" style="margin-bottom:0">
+      <div class="cc cc-tl"></div><div class="cc cc-tr"></div><div class="cc cc-bl"></div><div class="cc cc-br"></div>
+      <div class="card-title"><div class="card-title-dot ctd-cyan"></div>Configuration</div>
+      <div class="field">
+        <label>Dataset</label>
+        <div class="select-wrap">
+          <select class="select" id="__dsSel" onchange="__dsChanged()">
+            <option value="">— Loading datasets... —</option>
+          </select>
+        </div>
+        <span class="ds-info-chip" id="__dsChip" style="display:block; margin-top:.35rem; font-family:var(--font-mono); font-size:.65rem; color:var(--muted); line-height:1.6;"></span>
+      </div>
+      <button class="btn btn-primary" id="validateBtn" onclick="runValidation()" style="width:100%;margin-top:.3rem;">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+        Verify Image Integrity
+      </button>
+      <div class="alert" id="alertBox"></div>
+    </div>
+
+    <div class="card" style="margin-bottom:0">
+      <div class="cc cc-tl"></div><div class="cc cc-tr"></div><div class="cc cc-bl"></div><div class="cc cc-br"></div>
+      <div class="card-title"><div class="card-title-dot ctd-violet"></div>Validation Pipeline</div>
+      <div class="pipeline">
+        <div class="pipe-step"><div class="pipe-step-num">1</div><svg class="pipe-step-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>Scan augmented output subdirectories</div>
+        <div class="pipe-step"><div class="pipe-step-num">2</div><svg class="pipe-step-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M8 12h8"/></svg>Attempt reading each image structure using PIL</div>
+        <div class="pipe-step"><div class="pipe-step-num">3</div><svg class="pipe-step-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>Detect file truncation and encoding corruptions</div>
+        <div class="pipe-step"><div class="pipe-step-num">4</div><svg class="pipe-step-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>Automatically delete unreadable files</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid3 animate-in delay-2" id="statsGrid" style="display:none;margin-bottom:1.25rem;">
+    <div class="stat-box"><div class="stat-value" id="statChecked">—</div><div class="stat-label">Images Verified</div></div>
+    <div class="stat-box"><div class="stat-value" id="statCorrupted" style="color:var(--orange)">—</div><div class="stat-label">Corrupted Deleted</div></div>
+    <div class="stat-box"><div class="stat-value" id="statStatus" style="color:var(--green)">—</div><div class="stat-label">Scan Status</div></div>
+  </div>
+
+  <div class="card animate-in delay-3" id="logCard" style="display:none">
+    <div class="cc cc-tl"></div><div class="cc cc-tr"></div><div class="cc cc-bl"></div><div class="cc cc-br"></div>
+    <div class="card-title"><div class="card-title-dot ctd-green"></div>Cleanup Details</div>
+    <div class="log-console" id="logConsole"></div>
+  </div>
+
+  <!-- Next Step Button -->
+  <div class="animate-in delay-4" id="nextStepContainer" style="display:none; justify-content: flex-end; margin-top: 1.5rem; margin-bottom: 2rem;">
+    <a href="/model_building.html" class="btn btn-primary" style="display: inline-flex; align-items: center; gap: 0.5rem; text-decoration: none;">
+      Next Step: Build Model
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+        <line x1="5" y1="12" x2="19" y2="12"></line>
+        <polyline points="12 5 19 12 12 19"></polyline>
+      </svg>
+    </a>
+  </div>
+</div>
+
+<script>
+async function runValidation() {
+  const ds = __getSelectedDataset();
+  const alertBox = document.getElementById("alertBox");
+  const overlay = document.getElementById("processingOverlay");
+  const statsGrid = document.getElementById("statsGrid");
+  const logCard = document.getElementById("logCard");
+  const logConsole = document.getElementById("logConsole");
+  const nextContainer = document.getElementById("nextStepContainer");
+
+  alertBox.style.display = "none";
+  alertBox.textContent = "";
+
+  if (!ds) {
+    alertBox.textContent = "Please select a dataset first.";
+    alertBox.className = "alert alert-error";
+    alertBox.style.display = "block";
+    return;
+  }
+
+  overlay.classList.add("show");
+
+  try {
+    const res = await fetch("/api/post_process", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dataset_name: ds })
+    });
+
+    overlay.classList.remove("show");
+
+    if (!res.ok) {
+      const data = await res.json();
+      throw new Error(data.error || "Validation scan failed.");
+    }
+
+    const report = await res.json();
+
+    // Update stats
+    document.getElementById("statChecked").textContent = report.total_checked;
+    document.getElementById("statCorrupted").textContent = report.corrupted_count;
+    document.getElementById("statStatus").textContent = report.status.toUpperCase();
+    statsGrid.style.display = "grid";
+
+    // Update logs
+    logConsole.innerHTML = "";
+    logCard.style.display = "block";
+
+    if (report.corrupted_count > 0) {
+      const header = document.createElement("div");
+      header.className = "log-line warn";
+      header.textContent = `[WARN] Found and deleted ${report.corrupted_count} corrupted files:`;
+      logConsole.appendChild(header);
+
+      report.deleted_files.forEach(file => {
+        const line = document.createElement("div");
+        line.className = "log-line error";
+        line.textContent = `  ↳ DELETED: ${file}`;
+        logConsole.appendChild(line);
+      });
+    } else {
+      const line = document.createElement("div");
+      line.className = "log-line info";
+      line.textContent = "[INFO] Integrity check complete. No corrupted images detected.";
+      logConsole.appendChild(line);
+    }
+
+    nextContainer.style.display = "flex";
+  } catch (err) {
+    overlay.classList.remove("show");
+    alertBox.textContent = err.message;
+    alertBox.className = "alert alert-error";
+    alertBox.style.display = "block";
+  }
+}
+
+// ── Auth + Dataset global helpers ──────────────────────────────
+(function(){
+  async function __init(){
+    try{
+      const r=await fetch('/api/auth/me',{credentials:'include'});
+      if(!r.ok){window.location.href='/';return;}
+      const u=await r.json();
+      const b=document.getElementById('__ubadge');
+      if(b) b.textContent='@'+u.username;
+    }catch(e){window.location.href='/';}
+    __loadDatasets();
+  }
+  window.__doLogout=async function(){
+    await fetch('/api/auth/logout',{method:'POST',credentials:'include'});
+    window.location.href='/';
+  };
+  window.__loadDatasets=async function(){
+    const sel=document.getElementById('__dsSel');
+    const chip=document.getElementById('__dsChip');
+    if(!sel) return;
+    try{
+      const r=await fetch('/api/datasets/list',{credentials:'include'});
+      const d=await r.json();
+      const ds=d.datasets||[];
+      if(!ds.length){
+        sel.innerHTML='<option value="">— No datasets uploaded —</option>';
+        if(chip) chip.textContent='Upload a dataset first';
+        return;
+      }
+      const saved=sessionStorage.getItem('__activeDataset')||'';
+      sel.innerHTML='<option value="">— Select dataset —</option>'+
+        ds.map(d=>`<option value="${d.name}" ${d.name===saved?'selected':''}>${d.name} (${d.total_images} imgs, ${(d.classes||[]).length} classes)</option>`).join('');
+      if(saved&&chip) __updateChip(ds.find(d=>d.name===saved));
+    }catch(e){}
+  };
+  window.__dsChanged=function(){
+    const sel=document.getElementById('__dsSel');
+    const name=sel.value;
+    sessionStorage.setItem('__activeDataset',name);
+    fetch('/api/datasets/list',{credentials:'include'}).then(r=>r.json()).then(d=>{
+      const ds=(d.datasets||[]).find(x=>x.name===name);
+      __updateChip(ds);
+    });
+  };
+  window.__updateChip=function(ds){
+    const chip=document.getElementById('__dsChip');
+    if(!chip) return;
+    if(ds) {
+      chip.innerHTML = `${ds.total_images} original images · ${(ds.classes||[]).join(', ')}<br>` +
+                       `<span style="color:var(--cyan);font-weight:600;">📁 Scan location (augmented): outputs/${ds.name}/augmented</span>`;
+    } else {
+      chip.textContent = 'Select a dataset to begin validation';
+    }
+  };
+  window.__getSelectedDataset=function(){
+    const sel=document.getElementById('__dsSel');
+    return sel?sel.value:(sessionStorage.getItem('__activeDataset')||'');
+  };
+  __init();
+})();
+
+// Mobile nav menu drawer trigger
+(function(){
+  var btn = document.getElementById('__mobMenuBtn');
+  var drawer = document.getElementById('__mobDrawer');
+  if(btn && drawer){
+    btn.addEventListener('click', function(){
+      drawer.classList.toggle('open');
+    });
+    document.addEventListener('click', function(e){
+      if(!btn.contains(e.target) && !drawer.contains(e.target)){
+        drawer.classList.remove('open');
+      }
+    });
+  }
+})();
+</script>
+<button class="mob-menu-btn" id="__mobMenuBtn" aria-label="Menu"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>
+</body>
+</html>
